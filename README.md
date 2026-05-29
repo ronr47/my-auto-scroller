@@ -1,14 +1,16 @@
 # My Auto Scroller 🤖
 
-A simple AI-style automation tool that simulates auto scrolling and tracks browsing history.
+A Python-based automation engine that simulates auto-scrolling behavior and tracks session history.
 
 ## Features
-- Auto scroll simulation
-- History tracking
-- Simple modular Python structure
+- Auto-scroll simulation engine
+- Session history tracking
+- Extensible architecture for browser automation
 
-## Future Ideas
+## Current Stage
+Core engine (no browser control yet)
+
+## Next Upgrade
+- Selenium / Playwright integration
 - YouTube/TikTok automation
-- Ad skipping
-- AI recommendation engine
-- Browser control via Selenium/Playwright
+- Smart skipping logic
