@@ -14,3 +14,4 @@ Core engine (no browser control yet)
 - Selenium / Playwright integration
 - YouTube/TikTok automation
 - Smart skipping logic
+
