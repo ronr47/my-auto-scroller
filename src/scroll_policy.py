@@ -4,8 +4,6 @@ from typing import Protocol, runtime_checkable
 
 @dataclass(frozen=True)
 class ScrollPolicy:
-    """Pacing and boundary policy for a scroll session."""
-
     steps: int = 10
     step_px: int = 400
     interval_s: float = 1.0
@@ -27,8 +25,6 @@ class ScrollPolicy:
 
 @runtime_checkable
 class ScrollTarget(Protocol):
-    """Target interface implemented by browser (Playwright/Selenium), TUI, or test adapters."""
-
     def on_session_start(self, policy: ScrollPolicy) -> None:
         ...
 
@@ -40,8 +36,6 @@ class ScrollTarget(Protocol):
 
 
 class ConsoleScrollTarget:
-    """Default stdout target adapter for terminal dry-runs and local sessions."""
-
     def __init__(self) -> None:
         self.events: list[tuple[int, int, int]] = []
 

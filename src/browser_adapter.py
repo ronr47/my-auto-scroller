@@ -8,8 +8,6 @@ SessionHook = Callable[[], None]
 
 
 def playwright_page_executor(page: Any) -> ScrollExecutor:
-    """Adapt a Playwright Page-like object (exposing evaluate(expr, arg)) into a scroll executor."""
-
     def _scroll(delta_y: int, _step_index: int, _total_distance_px: int) -> None:
         evaluate = getattr(page, "evaluate", None)
         if not callable(evaluate):
@@ -20,8 +18,6 @@ def playwright_page_executor(page: Any) -> ScrollExecutor:
 
 
 def selenium_driver_executor(driver: Any) -> ScrollExecutor:
-    """Adapt a Selenium WebDriver-like object (exposing execute_script(script, *args)) into a scroll executor."""
-
     def _scroll(delta_y: int, _step_index: int, _total_distance_px: int) -> None:
         execute_script = getattr(driver, "execute_script", None)
         if not callable(execute_script):
@@ -33,8 +29,6 @@ def selenium_driver_executor(driver: Any) -> ScrollExecutor:
 
 @dataclass
 class BrowserScrollAdapter(ScrollTarget):
-    """ScrollTarget adapter for browser automation engines with optional lifecycle hooks."""
-
     scroll_fn: Optional[ScrollExecutor] = None
     on_start_hook: Optional[SessionHook] = None
     on_end_hook: Optional[SessionHook] = None

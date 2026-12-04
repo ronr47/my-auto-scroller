@@ -5,134 +5,144 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
-# Wire format matching tropix RawEdgeRecord: (u: uint32, v: uint32, w: float64) = 16 bytes
-EDGE_RECORD_STRUCT = struct.Struct("<IId")
-EDGE_RECORD_BYTES = EDGE_RECORD_STRUCT.size
-UINT32_MAX = 0xFFFFFFFF
+WIRE_EDGE_FORMAT = struct.Struct("<IId")
+WIRE_EDGE_SIZE = WIRE_EDGE_FORMAT.size
+UINT32_CEILING = 0xFFFFFFFF
 
-ScrollEdge = Tuple[int, int, float]
+SessionEdge = Tuple[int, int, float]
 
 
-def _clamp_u32(value: int) -> int:
-    if value < 0:
+def clamp_unsigned_32(raw_number: int) -> int:
+    if raw_number < 0:
         return 0
-    if value > UINT32_MAX:
-        return UINT32_MAX
-    return int(value)
+    if raw_number > UINT32_CEILING:
+        return UINT32_CEILING
+    return int(raw_number)
 
 
-def session_to_edge_record(
-    session: Dict[str, Any],
-    fallback_index: int = 0,
-    prev_timestamp: float | None = None,
-) -> ScrollEdge:
-    """Convert a session record into a (u: u32, v: u32, w: f64) tuple.
-
-    Mapping:
-      - u: session_id (0-based if >= 1, else fallback_index) clamped to u32
-      - v: total_distance_px (clamped to u32; falls back to steps_completed)
-      - w: non-negative dwell/interval weight in seconds (delta from prev_timestamp if available)
-    """
-    raw_id = session.get("session_id", fallback_index + 1)
+def project_session_to_edge(
+    session_entry: Dict[str, Any],
+    sequence_index: int = 0,
+    previous_timestamp: float | None = None,
+) -> SessionEdge:
+    raw_identifier = session_entry.get("session_id", sequence_index + 1)
     try:
-        sid = int(raw_id)
+        parsed_identifier = int(raw_identifier)
     except (TypeError, ValueError):
-        sid = fallback_index + 1
-    u = _clamp_u32(max(0, sid - 1))
+        parsed_identifier = sequence_index + 1
+    origin_vertex = clamp_unsigned_32(max(0, parsed_identifier - 1))
 
-    raw_dist = session.get("total_distance_px")
-    if raw_dist is None:
-        raw_dist = session.get("steps_completed", 0)
+    raw_distance = session_entry.get("total_distance_px")
+    if raw_distance is None:
+        raw_distance = session_entry.get("steps_completed", 0)
     try:
-        dist_val = int(round(float(raw_dist)))
+        rounded_distance = int(round(float(raw_distance)))
     except (TypeError, ValueError):
-        dist_val = 0
-    v = _clamp_u32(dist_val)
+        rounded_distance = 0
+    distance_pixels = clamp_unsigned_32(rounded_distance)
 
-    raw_ts = session.get("timestamp", 0.0)
+    raw_stamp = session_entry.get("timestamp", 0.0)
     try:
-        ts_val = float(raw_ts)
+        numeric_stamp = float(raw_stamp)
     except (TypeError, ValueError):
-        ts_val = 0.0
-    if not math.isfinite(ts_val):
-        ts_val = 0.0
+        numeric_stamp = 0.0
+    if not math.isfinite(numeric_stamp):
+        numeric_stamp = 0.0
 
-    if prev_timestamp is not None and math.isfinite(prev_timestamp):
-        w = max(0.0, ts_val - prev_timestamp)
+    if previous_timestamp is not None and math.isfinite(previous_timestamp):
+        interval_seconds = max(0.0, numeric_stamp - previous_timestamp)
     else:
-        w = max(0.0, ts_val)
+        interval_seconds = max(0.0, numeric_stamp)
 
-    return (u, v, float(w))
+    return (origin_vertex, distance_pixels, float(interval_seconds))
 
 
-def sessions_to_edges(sessions: Iterable[Dict[str, Any]]) -> List[ScrollEdge]:
-    """Convert an iterable of session dicts into a list of (u: u32, v: u32, w: f64) records."""
-    edges: List[ScrollEdge] = []
-    prev_ts: float | None = None
+def collect_session_edges(session_records: Iterable[Dict[str, Any]]) -> List[SessionEdge]:
+    projected_edges: List[SessionEdge] = []
+    last_valid_timestamp: float | None = None
 
-    for idx, session in enumerate(sessions):
-        if not isinstance(session, dict):
+    for index, entry in enumerate(session_records):
+        if not isinstance(entry, dict):
             continue
-        edge = session_to_edge_record(session, fallback_index=idx, prev_timestamp=prev_ts)
-        edges.append(edge)
+        edge = project_session_to_edge(
+            entry,
+            sequence_index=index,
+            previous_timestamp=last_valid_timestamp,
+        )
+        projected_edges.append(edge)
 
-        raw_ts = session.get("timestamp")
+        raw_stamp = entry.get("timestamp")
         try:
-            ts_val = float(raw_ts)
-            if math.isfinite(ts_val):
-                prev_ts = ts_val
+            numeric_stamp = float(raw_stamp)
+            if math.isfinite(numeric_stamp):
+                last_valid_timestamp = numeric_stamp
         except (TypeError, ValueError):
             pass
 
-    return edges
+    return projected_edges
 
 
-def pack_edge_records(edges: Sequence[ScrollEdge]) -> bytes:
-    """Pack (u: u32, v: u32, w: f64) tuples into contiguous 16-byte little-endian records."""
-    buf = bytearray(len(edges) * EDGE_RECORD_BYTES)
-    offset = 0
-    for u, v, w in edges:
-        EDGE_RECORD_STRUCT.pack_into(
-            buf,
-            offset,
-            _clamp_u32(u),
-            _clamp_u32(v),
-            float(w),
+def pack_session_edges(edges: Sequence[SessionEdge]) -> bytes:
+    staging_buffer = bytearray(len(edges) * WIRE_EDGE_SIZE)
+    byte_offset = 0
+    for origin_vertex, distance_pixels, interval_seconds in edges:
+        WIRE_EDGE_FORMAT.pack_into(
+            staging_buffer,
+            byte_offset,
+            clamp_unsigned_32(origin_vertex),
+            clamp_unsigned_32(distance_pixels),
+            float(interval_seconds),
         )
-        offset += EDGE_RECORD_BYTES
-    return bytes(buf)
+        byte_offset += WIRE_EDGE_SIZE
+    return bytes(staging_buffer)
 
 
-def unpack_edge_records(raw_bytes: bytes | bytearray | memoryview) -> List[ScrollEdge]:
-    """Unpack 16-byte little-endian (u: u32, v: u32, w: f64) wire records."""
-    mv = memoryview(raw_bytes)
-    if mv.nbytes % EDGE_RECORD_BYTES != 0:
-        raise ValueError(f"Buffer length {mv.nbytes} is not a multiple of {EDGE_RECORD_BYTES} bytes")
+def unpack_session_edges(encoded_bytes: bytes | bytearray | memoryview) -> List[SessionEdge]:
+    view = memoryview(encoded_bytes)
+    if view.nbytes % WIRE_EDGE_SIZE != 0:
+        raise ValueError(
+            f"Encoded telemetry size {view.nbytes} is not a multiple of {WIRE_EDGE_SIZE} bytes"
+        )
     return [
         (int(u), int(v), float(w))
-        for u, v, w in EDGE_RECORD_STRUCT.iter_unpack(mv)
+        for u, v, w in WIRE_EDGE_FORMAT.iter_unpack(view)
     ]
 
 
-def export_sessions_binary(sessions: Iterable[Dict[str, Any]], out_path: Path) -> bytes:
-    """Atomically write packed 16-byte tropix wire records to out_path and return raw bytes."""
-    edges = sessions_to_edges(sessions)
-    payload = pack_edge_records(edges)
+def write_edges_atomically(session_records: Iterable[Dict[str, Any]], output_file: Path) -> bytes:
+    edges = collect_session_edges(session_records)
+    encoded = pack_session_edges(edges)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(out_path.parent), prefix=".tropix_edges_", suffix=".bin.tmp")
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    temp_fd, temp_path = tempfile.mkstemp(
+        dir=str(output_file.parent),
+        prefix=".scroll_edges_",
+        suffix=".bin.tmp",
+    )
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, out_path)
+        with os.fdopen(temp_fd, "wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, output_file)
     except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
         raise
 
-    return payload
+    return encoded
+
+
+# Compatibility aliases for existing callers and tests
+EDGE_RECORD_STRUCT = WIRE_EDGE_FORMAT
+EDGE_RECORD_BYTES = WIRE_EDGE_SIZE
+UINT32_MAX = UINT32_CEILING
+ScrollEdge = SessionEdge
+session_to_edge_record = project_session_to_edge
+sessions_to_edges = collect_session_edges
+pack_edge_records = pack_session_edges
+unpack_edge_records = unpack_session_edges
+export_sessions_binary = write_edges_atomically
 
 
 def solve_session_graph(
@@ -141,7 +151,6 @@ def solve_session_graph(
     max_v: int = 1024,
     max_e: int = 4096,
 ) -> Dict[str, Any]:
-    """Optional bridge into `tropix` if installed in the active Python environment."""
     try:
         import tropix  # type: ignore[import-not-found]
     except ImportError as exc:
