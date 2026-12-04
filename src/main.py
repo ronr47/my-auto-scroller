@@ -1,12 +1,14 @@
+import argparse
 import json
 import os
 import random
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from src.scroll_policy import ConsoleScrollTarget, ScrollPolicy, ScrollTarget
+from src.telemetry_exporter import export_sessions_binary
 
 DATA_FILE = Path(__file__).parent.parent / "data" / "history.json"
 
@@ -98,10 +100,28 @@ def record_session(
     return history
 
 
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Auto-scroller simulation engine and session history tracker")
+    parser.add_argument("--steps", type=int, default=10, help="Number of scroll steps to execute (default: 10)")
+    parser.add_argument("--step-px", type=int, default=400, help="Vertical pixels per scroll step (default: 400)")
+    parser.add_argument("--interval", type=float, default=1.0, help="Base delay in seconds between steps (default: 1.0)")
+    parser.add_argument("--export-raw", type=Path, default=None, help="Optional output path for 16B RawEdgeRecord binary dump")
+    parser.add_argument("--history-file", type=Path, default=DATA_FILE, help="Path to session history JSON file")
+    return parser
+
+
+def run_cli(argv: Optional[Sequence[str]] = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    policy = ScrollPolicy(steps=args.steps, step_px=args.step_px, interval_s=args.interval)
+    main(path=args.history_file, policy=policy, export_raw_path=args.export_raw)
+
+
 def main(
     path: Path = DATA_FILE,
     policy: Optional[ScrollPolicy] = None,
     target: Optional[ScrollTarget] = None,
+    export_raw_path: Optional[Path] = None,
 ) -> None:
     active_policy = policy or ScrollPolicy()
     history = load_history(path)
@@ -112,8 +132,10 @@ def main(
         total_distance_px=summary["total_distance_px"],
     )
     save_history(history, path)
+    if export_raw_path is not None:
+        export_sessions_binary(history, export_raw_path)
     print("Session saved to history.")
 
 
 if __name__ == "__main__":
-    main()
+    run_cli()
